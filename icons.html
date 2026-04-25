@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crypto Price Alarm Icon</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 40px;
+      background: #f0f0f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    
+    .icon-container {
+      width: 512px;
+      height: 512px;
+      background: #1a1a2e;
+      border-radius: 28%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+      position: relative;
+      overflow: hidden;
+    }
+    
+    .coin {
+      width: 280px;
+      height: 280px;
+      background: radial-gradient(circle at 30% 30%, #f4c430 0%, #e6af15 50%, #d4a017 100%);
+      border-radius: 50%;
+      border: 8px solid #fadb14;
+      box-shadow: 
+        inset 0 8px 16px rgba(255,255,255,0.3),
+        inset 0 -8px 16px rgba(0,0,0,0.2),
+        0 12px 24px rgba(244,196,48,0.4);
+      position: relative;
+    }
+    
+    .coin::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 120px;
+      height: 120px;
+      background: radial-gradient(circle, rgba(255,255,255,0.4) 0%, transparent 70%);
+      border-radius: 50%;
+    }
+    
+    .bell {
+      position: absolute;
+      top: 40px;
+      right: 40px;
+      width: 48px;
+      height: 52px;
+    }
+    
+    .bell-body {
+      width: 36px;
+      height: 36px;
+      background: #ffffff;
+      border-radius: 18px 18px 24px 24px;
+      position: relative;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+    }
+    
+    .bell-top {
+      width: 24px;
+      height: 12px;
+      background: #ffffff;
+      border-radius: 12px 12px 0 0;
+      position: absolute;
+      top: -8px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    
+    .bell-clapper {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 4px;
+      height: 12px;
+      background: #e0e0e0;
+      border-radius: 2px;
+    }
+    
+    .notification-dot {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      width: 16px;
+      height: 16px;
+      background: #00ff88;
+      border-radius: 50%;
+      box-shadow: 0 0 12px rgba(0,255,136,0.6);
+      border: 3px solid #ffffff;
+    }
+    
+    .label {
+      text-align: center;
+      color: #333;
+      font-size: 18px;
+      font-weight: 500;
+    }
+    
+    .sizes {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    
+    .size-preview {
+      text-align: center;
+    }
+    
+    .size-48 { width: 48px; height: 48px; }
+    .size-72 { width: 72px; height: 72px; }
+    .size-96 { width: 96px; height: 96px; }
+    .size-144 { width: 144px; height: 144px; }
+    
+    @media (max-width: 600px) {
+      body { padding: 20px; }
+      .icon-container { width: 300px; height: 300px; }
+      .coin { width: 160px; height: 160px; }
+      .bell { top: 24px; right: 24px; }
+      .bell-body { width: 28px; height: 28px; }
+      .bell-top { width: 18px; height: 9px; top: -6px; }
+      .notification-dot { width: 12px; height: 12px; top: 16px; right: 16px; border-width: 2px; }
+    }
+  </style>
+</head>
+<body>
+  <h1>✅ Crypto Price Alarm Icon</h1>
+  
+  <div class="icon-container">
+    <div class="coin"></div>
+    <div class="notification-dot"></div>
+    <div class="bell">
+      <div class="bell-body">
+        <div class="bell-top"></div>
+        <div class="bell-clapper"></div>
+      </div>
+    </div>
+  </div>
+  
+  <p class="label">Perfect for Android adaptive icons (512x512 source)</p>
+  
+  <div class="sizes">
+    <div class="size-preview">
+      <div class="icon-container size-48"></div>
+      <p>48×48 (Home screen)</p>
+    </div>
+    <div class="size-preview">
+      <div class="icon-container size-72"></div>
+      <p>72×72 (Tablet)</p>
+    </div>
+    <div class="size-preview">
+      <div class="icon-container size-96"></div>
+      <p>96×96 (High DPI)</p>
+    </div>
+    <div class="size-preview">
+      <div class="icon-container size-144"></div>
+      <p>144×144 (App drawer)</p>
+    </div>
+  </div>
+  
+  <details>
+    <summary>📱 Android Icon Usage</summary>
+    <pre style="background: #f5f5f5; padding: 16px; border-radius: 8px; overflow-x: auto;">
+# Save as: res/mipmap-hdpi/ic_launcher.png (48px)
+# Save as: res/mipmap-xhdpi/ic_launcher.png (72px) 
+# Save as: res/mipmap-xxhdpi/ic_launcher.png (96px)
+# Save as: res/mipmap-xxxhdpi/ic_launcher.png (144px)
+# Foreground: coin + bell (this design)
+# Background: dark rounded square (#1a1a2e)
+    </pre>
+  </details>
+</body>
+</html>

@@ -18,9 +18,10 @@ class MainActivity: FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "fetchPrice" -> {
-                    val price = fetchPrice()
+                    val symbol = call.argument<String>("symbol") ?: "BTC"
+                    val price = fetchPrice(symbol)
                     if (price.isNaN()) {
-                        result.error("FETCH_ERROR", "Unable to fetch price", null)
+                        result.error("FETCH_ERROR", "Unable to fetch price for $symbol", null)
                     } else {
                         result.success(price)
                     }
@@ -47,14 +48,24 @@ class MainActivity: FlutterActivity() {
                         result.error("PARSE_ERROR", "Error parsing alarms: ${e.message}", null)
                     }
                 }
-                else -> result.notImplemented()
+                "stopAlarmSound" -> {
+                    val intent = Intent(this, AlarmForegroundService::class.java).apply {
+                        action = AlarmForegroundService.ACTION_STOP_SOUND
+                    }
+                    startService(intent)
+                    result.success(null)
+                }
             }
         }
     }
 
-    private fun fetchPrice(): Double {
+    private fun fetchPrice(symbol: String): Double {
         return try {
-            val url = URL("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT")
+            val pair = when (symbol.uppercase()) {
+                "ETH" -> "ETHUSDT"
+                else -> "BTCUSDT"
+            }
+            val url = URL("https://api.binance.com/api/v3/ticker/price?symbol=$pair")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 8000

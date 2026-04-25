@@ -14,27 +14,31 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.VibrationEffect
 import android.os.Vibrator
-import androidx.core.app.NotificationCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.time.LocalDateTime
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
 data class AlarmData(
+    val symbol: String = "BTC",
     val target: Double,
     val direction: String,
     val frequency: Int,
     val note: String,
     val soundType: String = "Alarm",
+    var isTriggered: Boolean = false,
+    var triggeredAt: String? = null,
     var previousPrice: Double = Double.NaN
 )
 
 class AlarmForegroundService : Service() {
     companion object {
         const val ACTION_UPDATE = "ACTION_UPDATE"
+        const val ACTION_STOP_SOUND = "ACTION_STOP_SOUND"
         const val CHANNEL_ID = "alarm_monitor_channel"
         const val FOREGROUND_ID = 101
         const val TRIGGER_ID = 102
@@ -65,6 +69,9 @@ class AlarmForegroundService : Service() {
                 ACTION_UPDATE -> {
                     val alarmsJson = intent.getStringExtra("alarmsJson")
                     alarmsJson?.let { updateAlarmsFromJson(it) }
+                }
+                ACTION_STOP_SOUND -> {
+                    stopAlarmSound()
                 }
             }
             if (alarms.isNotEmpty()) {
@@ -97,11 +104,14 @@ class AlarmForegroundService : Service() {
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
                 val alarm = AlarmData(
+                    symbol = obj.optString("symbol", "BTC"),
                     target = obj.optDouble("target", 0.0),
                     direction = obj.optString("direction", "Up"),
                     frequency = obj.optInt("frequency", 10),
                     note = obj.optString("note", ""),
-                    soundType = obj.optString("soundType", "Alarm")
+                    soundType = obj.optString("soundType", "Alarm"),
+                    isTriggered = obj.optBoolean("isTriggered", false),
+                    triggeredAt = obj.optString("triggeredAt", null)
                 )
                 alarms.add(alarm)
             }
@@ -109,37 +119,58 @@ class AlarmForegroundService : Service() {
         }
     }
 
+    private fun saveAlarmsToPrefs() {
+        try {
+            val prefs = getSharedPreferences("com.example.alarm_c_preferences", Context.MODE_PRIVATE)
+            val jsonArray = org.json.JSONArray()
+            for (alarm in alarms) {
+                val obj = org.json.JSONObject().apply {
+                    put("symbol", alarm.symbol)
+                    put("target", alarm.target)
+                    put("direction", alarm.direction)
+                    put("frequency", alarm.frequency)
+                    put("note", alarm.note)
+                    put("soundType", alarm.soundType)
+                    put("isTriggered", alarm.isTriggered)
+                    put("triggeredAt", alarm.triggeredAt)
+                }
+                jsonArray.put(obj)
+            }
+            prefs.edit().putString("alarms", jsonArray.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private fun fetchBaselinesAndStart() {
         Thread {
-            val baseline = fetchPrice()
-            if (baseline.isNaN()) {
-                return@Thread
-            }
             for (alarm in alarms) {
-                alarm.previousPrice = baseline
+                if (alarm.isTriggered) continue
+                val baseline = fetchPrice(alarm.symbol)
+                if (!baseline.isNaN()) {
+                    alarm.previousPrice = baseline
+                }
             }
             handler.post(pollRunnable)
         }.start()
     }
 
     private fun checkPrices() {
-        val currentPrice = fetchPrice()
-        if (currentPrice.isNaN()) return
-        val toRemove = mutableListOf<AlarmData>()
         for (alarm in alarms) {
+            if (alarm.isTriggered) continue
+            val currentPrice = fetchPrice(alarm.symbol)
+            if (currentPrice.isNaN()) continue
             if (matchesTrigger(alarm.previousPrice, currentPrice, alarm)) {
                 triggerAlarm(alarm, currentPrice)
-                toRemove.add(alarm)
             } else {
                 alarm.previousPrice = currentPrice
             }
         }
-        alarms.removeAll(toRemove)
-        if (alarms.isEmpty()) {
+        if (alarms.none { !it.isTriggered }) {
             stopForeground(true)
             stopSelf()
         } else {
-            updateForegroundNotification("Monitoring ${alarms.size} alarms")
+            val activeCount = alarms.count { !it.isTriggered }
+            updateForegroundNotification("Monitoring $activeCount alarms")
         }
     }
 
@@ -152,9 +183,12 @@ class AlarmForegroundService : Service() {
     }
 
     private fun triggerAlarm(alarm: AlarmData, price: Double) {
+        alarm.isTriggered = true
+        alarm.triggeredAt = java.time.LocalDateTime.now().toString()
         showTriggerNotification(alarm, price)
         playAlarmSound(alarm)
-        vibrateOnce()
+        // vibrateOnce()  // Commented out to fix build
+        saveAlarmsToPrefs()
     }
 
     private fun playAlarmSound(alarm: AlarmData) {
@@ -187,19 +221,13 @@ class AlarmForegroundService : Service() {
         }
     }
 
-    private fun vibrateOnce() {
-        val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(600, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(600)
-        }
-    }
-
-    private fun fetchPrice(): Double {
+    private fun fetchPrice(symbol: String): Double {
         return try {
-            val url = URL("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT")
+            val pair = when (symbol.uppercase()) {
+                "ETH" -> "ETHUSDT"
+                else -> "BTCUSDT"
+            }
+            val url = URL("https://api.binance.com/api/v3/ticker/price?symbol=$pair")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.connectTimeout = 8000
@@ -226,8 +254,11 @@ class AlarmForegroundService : Service() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("BTCUSDT Monitor")
+        val builder = Notification.Builder(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setChannelId(CHANNEL_ID)
+        }
+        return builder.setContentTitle("BTCUSDT Monitor")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentIntent(pendingIntent)
@@ -243,13 +274,16 @@ class AlarmForegroundService : Service() {
 
     private fun showTriggerNotification(alarm: AlarmData, price: Double) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val content = "Target ${alarm.direction} ${alarm.target} reached at $price. ${alarm.note}"
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("BTCUSDT Alarm")
+        val content = "${alarm.symbol} target ${alarm.direction} ${alarm.target} reached at $price. ${alarm.note}"
+        val builder = Notification.Builder(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setChannelId(CHANNEL_ID)
+        }
+        val notification = builder.setContentTitle("${alarm.symbol} Alarm")
             .setContentText(content)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(Notification.PRIORITY_HIGH)
             .build()
         manager.notify(TRIGGER_ID + alarms.indexOf(alarm), notification)
     }

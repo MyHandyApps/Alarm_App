@@ -4,42 +4,55 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:convert';
 import 'dart:async';
+import 'alarm_history_page.dart';
 
 const platform = MethodChannel('alarm_c/monitor');
 
 class Alarm {
+  final String symbol;
   final double target;
   final String direction;
   final int frequency;
   final String note;
   final String soundType;
+  final bool isTriggered;
   final DateTime created;
+  final DateTime? triggeredAt;
 
   Alarm({
+    required this.symbol,
     required this.target,
     required this.direction,
     required this.frequency,
     required this.note,
     required this.soundType,
+    required this.isTriggered,
     required this.created,
+    this.triggeredAt,
   });
 
   Map<String, dynamic> toJson() => {
+        'symbol': symbol,
         'target': target,
         'direction': direction,
         'frequency': frequency,
         'note': note,
         'soundType': soundType,
+        'isTriggered': isTriggered,
         'created': created.toIso8601String(),
+        'triggeredAt': triggeredAt?.toIso8601String(),
       };
 
   factory Alarm.fromJson(Map<String, dynamic> json) => Alarm(
-        target: json['target'],
-        direction: json['direction'],
-        frequency: json['frequency'],
-        note: json['note'],
+        symbol: json['symbol'] ?? 'BTC',
+        target: (json['target'] as num).toDouble(),
+        direction: json['direction'] ?? 'Up',
+        frequency: json['frequency'] ?? 10,
+        note: json['note'] ?? '',
         soundType: json['soundType'] ?? 'Alarm',
+        isTriggered: json['isTriggered'] ?? false,
         created: DateTime.parse(json['created']),
+        triggeredAt: json['triggeredAt'] != null ? DateTime.tryParse(json['triggeredAt']) : null,
       );
 }
 
@@ -53,7 +66,7 @@ class AlarmApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'BTCUSDT Alarm',
+      title: 'Binance BTC/ETH Alarm',
       theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue)),
       home: const MonitorPage(),
     );
@@ -72,11 +85,13 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   final _frequencyController = TextEditingController(text: '10');
   final _noteController = TextEditingController();
   String _direction = 'Up';
-  double? _livePrice;
-  DateTime? _lastChecked;
-  List<Alarm> _alarms = [];
+  String _selectedSymbol = 'BTC';
+  final List<String> _symbolOptions = ['BTC', 'ETH'];
   final List<String> _soundOptions = ['Alarm', 'Notification', 'Ringtone'];
   String _selectedSound = 'Alarm';
+  final Map<String, double?> _livePrices = {'BTC': null, 'ETH': null};
+  final Map<String, DateTime?> _lastChecked = {'BTC': null, 'ETH': null};
+  List<Alarm> _alarms = [];
   Timer? _priceTimer;
   SharedPreferences? _prefs;
 
@@ -122,7 +137,8 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _fetchPrice();
+      Future.wait([_fetchPrice('BTC'), _fetchPrice('ETH')]);
+      _loadAlarms();
     }
   }
 
@@ -135,33 +151,40 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   }
 
   void _loadAlarms() {
-    final alarmsJson = _prefs?.getStringList('alarms') ?? [];
-    setState(() {
-      _alarms = alarmsJson.map((json) => Alarm.fromJson(jsonDecode(json))).toList();
-    });
+    final alarmsJson = _prefs?.getString('alarms');
+    if (alarmsJson != null) {
+      final alarmsList = jsonDecode(alarmsJson) as List;
+      setState(() {
+        _alarms = alarmsList.map((e) => Alarm.fromJson(e)).toList();
+      });
+    }
   }
 
   void _saveAlarms() {
-    final alarmsJson = _alarms.map((alarm) => jsonEncode(alarm.toJson())).toList();
-    _prefs?.setStringList('alarms', alarmsJson);
+    final alarmsJson = jsonEncode(_alarms.map((a) => a.toJson()).toList());
+    _prefs?.setString('alarms', alarmsJson);
   }
 
   void _startPriceTimer() {
-    _priceTimer = Timer.periodic(const Duration(seconds: 5), (_) => _fetchPrice());
-    _fetchPrice();
+    _priceTimer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshPrices());
+    _refreshPrices();
   }
 
-  Future<void> _fetchPrice() async {
+  Future<void> _refreshPrices() async {
+    await Future.wait([_fetchPrice('BTC'), _fetchPrice('ETH')]);
+  }
+
+  Future<void> _fetchPrice(String symbol) async {
     try {
-      final response = await platform.invokeMethod('fetchPrice');
+      final response = await platform.invokeMethod('fetchPrice', {'symbol': symbol});
       if (response is double) {
         setState(() {
-          _livePrice = response;
-          _lastChecked = DateTime.now();
+          _livePrices[symbol] = response;
+          _lastChecked[symbol] = DateTime.now();
         });
       }
     } catch (e) {
-      print('Price fetch error: $e');
+      print('Price fetch error for $symbol: $e');
     }
   }
 
@@ -173,11 +196,13 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
       return;
     }
     final alarm = Alarm(
+      symbol: _selectedSymbol,
       target: target,
       direction: _direction,
       frequency: frequency,
       note: _noteController.text,
       soundType: _selectedSound,
+      isTriggered: false,
       created: DateTime.now(),
     );
     setState(() {
@@ -209,6 +234,44 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _stopAlarmSound() async {
+    try {
+      await platform.invokeMethod('stopAlarmSound');
+      print('Alarm sound stopped');
+    } catch (error) {
+      print('Stop sound error: $error');
+    }
+  }
+
+  Widget _buildPriceCard(String symbol) {
+    final price = _livePrices[symbol];
+    final lastChecked = _lastChecked[symbol];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Live $symbol USDT', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            if (price != null) ...[
+              Text('\$${price.toStringAsFixed(2)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              if (lastChecked != null)
+                Text('Last checked: ${lastChecked.toLocal().toString().substring(11, 19)}', style: const TextStyle(color: Colors.grey)),
+            ] else ...[
+              const SizedBox(height: 32),
+              const Text('Live price unavailable.', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              const Text('Refresh or reopen the app to retry.', style: TextStyle(color: Colors.grey)),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: () => _fetchPrice(symbol), child: const Text('Refresh')),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   void _deleteAlarm(int index) {
     setState(() {
       _alarms.removeAt(index);
@@ -225,46 +288,40 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Binance BTCUSDT Alarm')),
+      appBar: AppBar(title: const Text('Binance BTC/ETH Alarm')),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_livePrice != null) ...[
-                      Text('Live BTCUSDT: \$${_livePrice!.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      if (_lastChecked != null)
-                        Text('Last checked: ${_lastChecked!.toLocal().toString().substring(11, 19)}',
-                            style: const TextStyle(color: Colors.grey)),
-                    ] else ...[
-                      const SizedBox(height: 48),
-                      const Text('Live price unavailable.',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 8),
-                      const Text('If no live price is detected, refresh or reopen the app.',
-                          style: TextStyle(color: Colors.grey)),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: _fetchPrice,
-                        child: const Text('Refresh Price'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildPriceCard('BTC')),
+                const SizedBox(width: 12),
+                Expanded(child: _buildPriceCard('ETH')),
+              ],
             ),
             const SizedBox(height: 16),
             TextFormField(
               controller: _targetController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'Target Price', hintText: 'e.g. 30000'),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              value: _selectedSymbol,
+              items: _symbolOptions
+                  .map((symbol) => DropdownMenuItem(value: symbol, child: Text(symbol)))
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() {
+                    _selectedSymbol = value;
+                  });
+                }
+              },
+              decoration: const InputDecoration(labelText: 'Symbol'),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
@@ -309,28 +366,19 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
               decoration: const InputDecoration(labelText: 'Note', hintText: 'Optional custom info'),
             ),
             const SizedBox(height: 24),
-            ElevatedButton(onPressed: _startMonitoring, child: const Text('Add Alarm')),
-            const SizedBox(height: 24),
-            const Text('Active Alarms:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _alarms.length,
-                itemBuilder: (context, index) {
-                  final alarm = _alarms[index];
-                  return Card(
-                    child: ListTile(
-                      title: Text('${alarm.direction} to ${alarm.target} every ${alarm.frequency}s'),
-                      subtitle: Text(alarm.note.isNotEmpty
-                          ? '${alarm.note} · ${alarm.soundType}'
-                          : 'No note · ${alarm.soundType}'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete),
-                        onPressed: () => _deleteAlarm(index),
-                      ),
-                    ),
-                  );
-                },
+            ElevatedButton.icon(
+              onPressed: _startMonitoring,
+              icon: const Icon(Icons.add_alarm),
+              label: const Text('Add Alarm'),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const AlarmHistoryPage()),
               ),
+              icon: const Icon(Icons.history),
+              label: const Text('View Alarm History'),
             ),
           ],
         ),
