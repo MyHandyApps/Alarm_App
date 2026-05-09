@@ -222,6 +222,12 @@ class AlarmForegroundService : Service() {
     }
 
     private fun fetchPrice(symbol: String): Double {
+        // Check network connectivity first
+        if (!NetworkUtils.isNetworkAvailable(this)) {
+            android.util.Log.e("AlarmService", "Network not available for fetchPrice($symbol)")
+            return Double.NaN
+        }
+        
         return try {
             val pair = when (symbol.uppercase()) {
                 "ETH" -> "ETHUSDT"
@@ -239,8 +245,10 @@ class AlarmForegroundService : Service() {
             }.toString()
             reader.close()
             conn.disconnect()
+            android.util.Log.d("AlarmService", "fetchPrice($symbol) response: $response")
             JSONObject(response).optString("price", "0").toDoubleOrNull() ?: Double.NaN
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("AlarmService", "Error fetching price for $symbol: ${e.message}", e)
             Double.NaN
         }
     }

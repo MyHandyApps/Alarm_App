@@ -60,6 +60,12 @@ class MainActivity: FlutterActivity() {
     }
 
     private fun fetchPrice(symbol: String): Double {
+        // Check network connectivity first
+        if (!NetworkUtils.isNetworkAvailable(this)) {
+            android.util.Log.e("MainActivity", "Network not available for fetchPrice($symbol)")
+            return Double.NaN
+        }
+        
         return try {
             val pair = when (symbol.uppercase()) {
                 "ETH" -> "ETHUSDT"
@@ -77,8 +83,10 @@ class MainActivity: FlutterActivity() {
             }.toString()
             reader.close()
             conn.disconnect()
+            android.util.Log.d("MainActivity", "fetchPrice($symbol) response: $response")
             JSONObject(response).optString("price", "0").toDoubleOrNull() ?: Double.NaN
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Error fetching price for $symbol: ${e.message}", e)
             Double.NaN
         }
     }

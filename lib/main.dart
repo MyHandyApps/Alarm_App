@@ -18,6 +18,7 @@ class Alarm {
   final bool isTriggered;
   final DateTime created;
   final DateTime? triggeredAt;
+  final bool isPaused;
 
   Alarm({
     required this.symbol,
@@ -29,6 +30,7 @@ class Alarm {
     required this.isTriggered,
     required this.created,
     this.triggeredAt,
+    this.isPaused = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -41,6 +43,7 @@ class Alarm {
         'isTriggered': isTriggered,
         'created': created.toIso8601String(),
         'triggeredAt': triggeredAt?.toIso8601String(),
+        'isPaused': isPaused,
       };
 
   factory Alarm.fromJson(Map<String, dynamic> json) => Alarm(
@@ -53,6 +56,7 @@ class Alarm {
         isTriggered: json['isTriggered'] ?? false,
         created: DateTime.parse(json['created']),
         triggeredAt: json['triggeredAt'] != null ? DateTime.tryParse(json['triggeredAt']) : null,
+        isPaused: json['isPaused'] ?? false,
       );
 }
 
@@ -99,7 +103,40 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    platform.setMethodCallHandler(_handleNativeCall);
     _initializeApp();
+  }
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (call.method == 'alarmTriggered') {
+      final args = call.arguments as Map?;
+      final symbol = args?['symbol'] as String?;
+      final target = (args?['target'] as num?)?.toDouble();
+      final now = DateTime.now();
+
+      setState(() {
+        _alarms = _alarms.map((alarm) {
+          if (!alarm.isTriggered &&
+              alarm.symbol == symbol &&
+              alarm.target == target) {
+            return Alarm(
+              symbol: alarm.symbol,
+              target: alarm.target,
+              direction: alarm.direction,
+              frequency: alarm.frequency,
+              note: alarm.note,
+              soundType: alarm.soundType,
+              isTriggered: true,
+              created: alarm.created,
+              triggeredAt: now,
+              isPaused: alarm.isPaused,
+            );
+          }
+          return alarm;
+        }).toList();
+      });
+      _saveAlarms();
+    }
   }
 
   Future<void> _initializeApp() async {
@@ -138,19 +175,20 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       Future.wait([_fetchPrice('BTC'), _fetchPrice('ETH')]);
-      _loadAlarms();
+      _loadAlarms(); // async, fire-and-forget is fine here
     }
   }
 
   Future<void> _initPrefs() async {
     _prefs = await SharedPreferences.getInstance();
-    _loadAlarms();
+    await _loadAlarms();
     if (_alarms.isNotEmpty) {
       _updateService();
     }
   }
 
-  void _loadAlarms() {
+  Future<void> _loadAlarms() async {
+    await _prefs?.reload(); // Force fresh read — native may have updated disk directly
     final alarmsJson = _prefs?.getString('alarms');
     if (alarmsJson != null) {
       final alarmsList = jsonDecode(alarmsJson) as List;
@@ -289,10 +327,11 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Binance BTC/ETH Alarm')),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,11 +415,16 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (context) => const AlarmHistoryPage()),
-              ),
+              ).then((_) {
+                // Re-register handler after history page releases it
+                platform.setMethodCallHandler(_handleNativeCall);
+                _loadAlarms();
+              }),
               icon: const Icon(Icons.history),
               label: const Text('View Alarm History'),
             ),
           ],
+        ),
         ),
       ),
     );
