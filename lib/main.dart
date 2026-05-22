@@ -223,6 +223,7 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
       }
     } catch (e) {
       print('Price fetch error for $symbol: $e');
+      _showMessage('Price fetch error for $symbol: $e');
     }
   }
 

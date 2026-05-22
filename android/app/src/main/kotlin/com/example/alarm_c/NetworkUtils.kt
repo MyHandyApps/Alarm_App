@@ -12,12 +12,7 @@ object NetworkUtils {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val network = connectivityManager.activeNetwork ?: return false
             val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH))
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } else {
             @Suppress("DEPRECATION")
             connectivityManager.activeNetworkInfo?.isConnected ?: false

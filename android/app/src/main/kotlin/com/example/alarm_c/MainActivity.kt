@@ -60,12 +60,6 @@ class MainActivity: FlutterActivity() {
     }
 
     private fun fetchPrice(symbol: String): Double {
-        // Check network connectivity first
-        if (!NetworkUtils.isNetworkAvailable(this)) {
-            android.util.Log.e("MainActivity", "Network not available for fetchPrice($symbol)")
-            return Double.NaN
-        }
-        
         return try {
             val pair = when (symbol.uppercase()) {
                 "ETH" -> "ETHUSDT"
@@ -74,8 +68,8 @@ class MainActivity: FlutterActivity() {
             val url = URL("https://api.binance.com/api/v3/ticker/price?symbol=$pair")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
+            conn.connectTimeout = 15000
+            conn.readTimeout = 15000
             conn.connect()
             val reader = BufferedReader(InputStreamReader(conn.inputStream))
             val response = StringBuilder().apply {
