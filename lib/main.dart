@@ -1,64 +1,14 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'alarm_history_page.dart';
+import 'alarm_model.dart';
+import 'alarm_card.dart';
 
 const platform = MethodChannel('alarm_c/monitor');
-
-class Alarm {
-  final String symbol;
-  final double target;
-  final String direction;
-  final int frequency;
-  final String note;
-  final String soundType;
-  final bool isTriggered;
-  final DateTime created;
-  final DateTime? triggeredAt;
-  final bool isPaused;
-
-  Alarm({
-    required this.symbol,
-    required this.target,
-    required this.direction,
-    required this.frequency,
-    required this.note,
-    required this.soundType,
-    required this.isTriggered,
-    required this.created,
-    this.triggeredAt,
-    this.isPaused = false,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'symbol': symbol,
-        'target': target,
-        'direction': direction,
-        'frequency': frequency,
-        'note': note,
-        'soundType': soundType,
-        'isTriggered': isTriggered,
-        'created': created.toIso8601String(),
-        'triggeredAt': triggeredAt?.toIso8601String(),
-        'isPaused': isPaused,
-      };
-
-  factory Alarm.fromJson(Map<String, dynamic> json) => Alarm(
-        symbol: json['symbol'] ?? 'BTC',
-        target: (json['target'] as num).toDouble(),
-        direction: json['direction'] ?? 'Up',
-        frequency: json['frequency'] ?? 10,
-        note: json['note'] ?? '',
-        soundType: json['soundType'] ?? 'Alarm',
-        isTriggered: json['isTriggered'] ?? false,
-        created: DateTime.parse(json['created']),
-        triggeredAt: json['triggeredAt'] != null ? DateTime.tryParse(json['triggeredAt']) : null,
-        isPaused: json['isPaused'] ?? false,
-      );
-}
 
 void main() {
   runApp(const AlarmApp());
@@ -319,6 +269,30 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
     _updateService();
   }
 
+  Future<void> _pauseAlarm(int index) async {
+    final alarm = _alarms[index];
+    bool newIsPaused = !alarm.isPaused;
+    bool newIsTriggered = alarm.isTriggered ? false : alarm.isTriggered;
+    await _stopAlarmSound();
+    final updated = Alarm(
+      symbol: alarm.symbol,
+      target: alarm.target,
+      direction: alarm.direction,
+      frequency: alarm.frequency,
+      note: alarm.note,
+      soundType: alarm.soundType,
+      isTriggered: newIsTriggered,
+      triggeredAt: alarm.triggeredAt,
+      created: alarm.created,
+      isPaused: newIsPaused,
+    );
+    setState(() {
+      _alarms[index] = updated;
+    });
+    _saveAlarms();
+    _updateService();
+  }
+
   void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -326,6 +300,12 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final activeAlarmEntries = _alarms
+        .asMap()
+        .entries
+        .where((entry) => entry.value.isTriggered && !entry.value.isPaused)
+        .toList();
+
     return Scaffold(
       appBar: AppBar(title: const Text('Binance BTC/ETH Alarm')),
       body: SingleChildScrollView(
@@ -333,15 +313,36 @@ class _MonitorPageState extends State<MonitorPage> with WidgetsBindingObserver {
           padding: const EdgeInsets.all(16.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _buildPriceCard('BTC')),
-                const SizedBox(width: 12),
-                Expanded(child: _buildPriceCard('ETH')),
+            children: [
+              if (activeAlarmEntries.isNotEmpty) ...[
+                Text(
+                  '🚨 Ringing Alarm${activeAlarmEntries.length > 1 ? 's' : ''}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.red,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...activeAlarmEntries.map((entry) {
+                  final index = entry.key;
+                  final alarm = entry.value;
+                  return AlarmCard(
+                    alarm: alarm,
+                    onPause: () => _pauseAlarm(index),
+                    onDelete: () => _deleteAlarm(index),
+                  );
+                }),
+                const SizedBox(height: 16),
               ],
-            ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _buildPriceCard('BTC')),
+                  const SizedBox(width: 12),
+                  Expanded(child: _buildPriceCard('ETH')),
+                ],
+              ),
             const SizedBox(height: 16),
             TextFormField(
               controller: _targetController,
