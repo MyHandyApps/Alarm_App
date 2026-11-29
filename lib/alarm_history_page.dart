@@ -3,60 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'dart:async';
+import 'alarm_model.dart';
+import 'alarm_card.dart';
 
 const platform = MethodChannel('alarm_c/monitor');
-
-class Alarm {
-  final String symbol;
-  final double target;
-  final String direction;
-  final int frequency;
-  final String note;
-  final String soundType;
-  final bool isTriggered;
-  final DateTime? triggeredAt;
-  final DateTime? created;
-  final bool isPaused;
-
-  Alarm({
-    required this.symbol,
-    required this.target,
-    required this.direction,
-    required this.frequency,
-    required this.note,
-    required this.soundType,
-    this.isTriggered = false,
-    this.triggeredAt,
-    this.created,
-    this.isPaused = false,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'symbol': symbol,
-        'target': target,
-        'direction': direction,
-        'frequency': frequency,
-        'note': note,
-        'soundType': soundType,
-        'isTriggered': isTriggered,
-        'triggeredAt': triggeredAt?.toIso8601String(),
-        'created': created?.toIso8601String(),
-        'isPaused': isPaused,
-      };
-
-  factory Alarm.fromJson(Map<String, dynamic> json) => Alarm(
-        symbol: json['symbol'] ?? 'BTC',
-        target: (json['target'] as num).toDouble(),
-        direction: json['direction'] ?? 'Up',
-        frequency: json['frequency'] ?? 10,
-        note: json['note'] ?? '',
-        soundType: json['soundType'] ?? 'Alarm',
-        isTriggered: json['isTriggered'] ?? false,
-        triggeredAt: json['triggeredAt'] != null ? DateTime.parse(json['triggeredAt']) : null,
-        created: json['created'] != null ? DateTime.tryParse(json['created']) : null,
-        isPaused: json['isPaused'] ?? false,
-      );
-}
 
 class AlarmHistoryPage extends StatefulWidget {
   const AlarmHistoryPage({super.key});
@@ -148,6 +98,7 @@ class _AlarmHistoryPageState extends State<AlarmHistoryPage>
     final prefs = await SharedPreferences.getInstance();
     final alarmsJson = jsonEncode(_alarms.map((a) => a.toJson()).toList());
     await prefs.setString('alarms', alarmsJson);
+    _updateService();
   }
 
   Future<void> _pauseAlarm(int index) async {
@@ -178,6 +129,18 @@ class _AlarmHistoryPageState extends State<AlarmHistoryPage>
     });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('alarms', jsonEncode(_alarms.map((a) => a.toJson()).toList()));
+    _updateService();
+  }
+
+  Future<void> _updateService() async {
+    try {
+      await platform.invokeMethod('updateAlarms', {
+        'alarms': _alarms.map((a) => a.toJson()).toList(),
+      });
+      print('Service updated with ${_alarms.length} alarms');
+    } catch (error) {
+      print('Service update error: $error');
+    }
   }
 
   @override
@@ -192,42 +155,12 @@ class _AlarmHistoryPageState extends State<AlarmHistoryPage>
               itemCount: _alarms.length,
               itemBuilder: (context, index) {
                 final alarm = _alarms[index];
-                return Card(
-                  color: alarm.isTriggered ? Colors.green[200] : null,
-                  child: ListTile(
-                    title: Text(
-                      '${alarm.symbol} ${alarm.direction} ${alarm.target} • every ${alarm.frequency}s',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: alarm.isTriggered ? Colors.green : null,
-                      ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(alarm.note.isNotEmpty
-                            ? '${alarm.note} · ${alarm.soundType}'
-                            : 'No note · ${alarm.soundType}'),
-                        if (alarm.isTriggered && alarm.triggeredAt != null)
-                          Text(
-                            'Fired at ${alarm.triggeredAt!.toLocal().toString().substring(11, 19)}',
-                            style: const TextStyle(color: Colors.green),
-                          ),
-                      ],
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: Icon(alarm.isPaused ? Icons.play_arrow : Icons.pause),
-                          onPressed: () => _pauseAlarm(index),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.delete),
-                          onPressed: () => _deleteAlarm(index),
-                        ),
-                      ],
-                    ),
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                  child: AlarmCard(
+                    alarm: alarm,
+                    onPause: () => _pauseAlarm(index),
+                    onDelete: () => _deleteAlarm(index),
                   ),
                 );
               },

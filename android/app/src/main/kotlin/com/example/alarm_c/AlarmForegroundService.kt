@@ -32,7 +32,8 @@ data class AlarmData(
     val soundType: String = "Alarm",
     var isTriggered: Boolean = false,
     var triggeredAt: String? = null,
-    var previousPrice: Double = Double.NaN
+    var previousPrice: Double = Double.NaN,
+    var isPaused: Boolean = false
 )
 
 class AlarmForegroundService : Service() {
@@ -63,6 +64,13 @@ class AlarmForegroundService : Service() {
         createNotificationChannel()
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacks(pollRunnable)
+        stopAlarmSound()
+        android.util.Log.d("AlarmService", "Service destroyed, cleaned up resources")
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             when (intent?.action) {
@@ -74,9 +82,10 @@ class AlarmForegroundService : Service() {
                     stopAlarmSound()
                 }
             }
-            if (alarms.isNotEmpty()) {
+            val activeAlarms = alarms.filter { !it.isTriggered && !it.isPaused }
+            if (activeAlarms.isNotEmpty()) {
                 try {
-                    startForeground(FOREGROUND_ID, buildNotification("Monitoring ${alarms.size} alarms"))
+                    startForeground(FOREGROUND_ID, buildNotification("Monitoring ${activeAlarms.size} alarms"))
                 } catch (e: Exception) {
                     android.util.Log.e("AlarmService", "Failed to start foreground: ${e.message}")
                 }
@@ -84,6 +93,12 @@ class AlarmForegroundService : Service() {
                     fetchBaselinesAndStart()
                 }
             } else {
+                try {
+                    // Always call startForeground first to satisfy startForegroundService requirement on Android 12+
+                    startForeground(FOREGROUND_ID, buildNotification("Stopping alarm monitor"))
+                } catch (e: Exception) {
+                    android.util.Log.e("AlarmService", "Failed to start foreground for shutdown: ${e.message}")
+                }
                 try {
                     stopForeground(true)
                 } catch (e: Exception) {
@@ -111,7 +126,8 @@ class AlarmForegroundService : Service() {
                     note = obj.optString("note", ""),
                     soundType = obj.optString("soundType", "Alarm"),
                     isTriggered = obj.optBoolean("isTriggered", false),
-                    triggeredAt = obj.optString("triggeredAt", null)
+                    triggeredAt = obj.optString("triggeredAt", null),
+                    isPaused = obj.optBoolean("isPaused", false)
                 )
                 alarms.add(alarm)
             }
@@ -121,7 +137,7 @@ class AlarmForegroundService : Service() {
 
     private fun saveAlarmsToPrefs() {
         try {
-            val prefs = getSharedPreferences("com.example.alarm_c_preferences", Context.MODE_PRIVATE)
+            val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             val jsonArray = org.json.JSONArray()
             for (alarm in alarms) {
                 val obj = org.json.JSONObject().apply {
@@ -133,10 +149,11 @@ class AlarmForegroundService : Service() {
                     put("soundType", alarm.soundType)
                     put("isTriggered", alarm.isTriggered)
                     put("triggeredAt", alarm.triggeredAt)
+                    put("isPaused", alarm.isPaused)
                 }
                 jsonArray.put(obj)
             }
-            prefs.edit().putString("alarms", jsonArray.toString()).apply()
+            prefs.edit().putString("flutter.alarms", jsonArray.toString()).apply()
         } catch (_: Exception) {
         }
     }
@@ -144,7 +161,7 @@ class AlarmForegroundService : Service() {
     private fun fetchBaselinesAndStart() {
         Thread {
             for (alarm in alarms) {
-                if (alarm.isTriggered) continue
+                if (alarm.isTriggered || alarm.isPaused) continue
                 val baseline = fetchPrice(alarm.symbol)
                 if (!baseline.isNaN()) {
                     alarm.previousPrice = baseline
@@ -155,23 +172,37 @@ class AlarmForegroundService : Service() {
     }
 
     private fun checkPrices() {
-        for (alarm in alarms) {
-            if (alarm.isTriggered) continue
-            val currentPrice = fetchPrice(alarm.symbol)
-            if (currentPrice.isNaN()) continue
-            if (matchesTrigger(alarm.previousPrice, currentPrice, alarm)) {
-                triggerAlarm(alarm, currentPrice)
-            } else {
-                alarm.previousPrice = currentPrice
+        Thread {
+            val activeAlarms = synchronized(alarms) { alarms.toList() }
+            for (alarm in activeAlarms) {
+                if (alarm.isTriggered || alarm.isPaused) continue
+                val currentPrice = fetchPrice(alarm.symbol)
+                if (currentPrice.isNaN()) continue
+                
+                handler.post {
+                    val matchedAlarm = alarms.find { it.symbol == alarm.symbol && it.target == alarm.target && !it.isTriggered && !it.isPaused }
+                    if (matchedAlarm != null) {
+                        if (matchesTrigger(matchedAlarm.previousPrice, currentPrice, matchedAlarm)) {
+                            triggerAlarm(matchedAlarm, currentPrice)
+                        } else {
+                            matchedAlarm.previousPrice = currentPrice
+                        }
+                    }
+                }
             }
-        }
-        if (alarms.none { !it.isTriggered }) {
-            stopForeground(true)
-            stopSelf()
-        } else {
-            val activeCount = alarms.count { !it.isTriggered }
-            updateForegroundNotification("Monitoring $activeCount alarms")
-        }
+            
+            handler.post {
+                if (alarms.none { !it.isTriggered && !it.isPaused }) {
+                    try {
+                        stopForeground(true)
+                    } catch (_: Exception) {}
+                    stopSelf()
+                } else {
+                    val activeCount = alarms.count { !it.isTriggered && !it.isPaused }
+                    updateForegroundNotification("Monitoring $activeCount alarms")
+                }
+            }
+        }.start()
     }
 
     private fun matchesTrigger(previous: Double, current: Double, alarm: AlarmData): Boolean {
